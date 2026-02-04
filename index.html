@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Smart QR Code Generator</title>
+
+<style>
+    body { font-family: Arial, sans-serif; background: #f2f2f2; }
+    .container { width: 340px; margin: 40px auto; padding: 20px; background: white; border-radius: 10px; text-align: center; box-shadow: 0 4px 10px rgba(0,0,0,0.1); }
+    input, select { width: 100%; padding: 10px; margin-bottom: 10px; box-sizing: border-box; border: 1px solid #ccc; border-radius: 5px; }
+    
+    /* Toggle Section Styling */
+    .mode-selector { display: flex; gap: 10px; margin-bottom: 15px; }
+    .mode-selector label { flex: 1; padding: 8px; background: #eee; border-radius: 5px; cursor: pointer; font-size: 13px; }
+    .mode-selector input { display: none; }
+    .mode-selector input:checked + span { font-weight: bold; color: #007bff; }
+    .mode-selector label:has(input:checked) { background: #d0e7ff; border: 1px solid #007bff; }
+
+    #imgBox img { margin-top: 15px; width: 150px; border: 1px solid #eee; padding: 5px; background: #fff; }
+    .history { display: flex; flex-wrap: wrap; justify-content: center; }
+    .history-item { border: 1px solid #ccc; border-radius: 8px; padding: 8px; margin: 6px; width: 90px; text-align: center; background: #fafafa; position: relative; }
+    .history-item img { width: 60px; cursor: pointer; }
+    .history-item small { display: block; margin: 4px 0; font-size: 11px; word-break: break-word; }
+    .history-item button { font-size: 10px; margin: 2px; cursor: pointer; width: 100%; }
+    
+    .status { font-size: 9px; font-weight: bold; margin-bottom: 5px; text-transform: uppercase; }
+    .active { color: green; }
+    .expired { color: red; }
+    .public { color: #007bff; }
+    .hidden { display: none; }
+</style>
+</head>
+
+<body>
+<div id="mainApp" class="container">
+    <h2>Smart QR Generator</h2>
+    
+    <div class="mode-selector">
+        <label>
+            <input type="radio" name="qrMode" value="public" checked onchange="updateUI()">
+            <span>🌍 Public</span>
+        </label>
+        <label>
+            <input type="radio" name="qrMode" value="private" onchange="updateUI()">
+            <span>🔒 Private</span>
+        </label>
+    </div>
+
+    <p>Enter text or URL</p>
+    <input type="text" id="qrText" placeholder="https://google.com">
+    
+    <div id="expiryContainer" class="hidden">
+        <p>Set Due Date & Time</p>
+        <input type="datetime-local" id="dueDate">
+    </div>
+
+    <div id="imgBox">
+        <img id="qrImage" alt="Generated QR Code" src="">
+    </div>
+
+    <button onclick="generateQR()" style="width:100%; padding:10px; background:#007bff; color:white; border:none; border-radius:5px; margin-top:10px;">Generate QR</button>
+    
+    <div style="margin-top:10px;">
+        <button onclick="downloadQR()">Download</button>
+        <button id="toggleBtn" onclick="toggleHistory()">History</button>
+    </div>
+   
+    <div id="historySection">
+        <h4>QR History</h4>
+        <div class="history" id="history"></div>
+    </div>
+</div>
+
+<script>
+// --- 1. THE REDIRECTOR (For Private/Smart Links) ---
+const params = new URLSearchParams(window.location.search);
+if (params.has('expires')) {
+    const expiry = parseInt(params.get('expires'));
+    const target = params.get('target');
+    
+    if (Date.now() > expiry) {
+        document.body.innerHTML = `
+            <div style="text-align:center; margin-top:100px; font-family:sans-serif;">
+                <h1 style="color:red; font-size:50px;">❌</h1>
+                <h2>This QR Link has EXPIRED</h2>
+                <p>Deadline was: ${new Date(expiry).toLocaleString()}</p>
+            </div>`;
+        throw new Error("Link Expired");
+    } else {
+        window.location.href = target;
+    }
+}
+
+// --- 2. UI LOGIC ---
+function updateUI() {
+    const mode = document.querySelector('input[name="qrMode"]:checked').value;
+    const expiryContainer = document.getElementById('expiryContainer');
+    expiryContainer.className = (mode === 'private') ? '' : 'hidden';
+}
+
+// --- 3. GENERATOR LOGIC ---
+const qrText = document.getElementById('qrText');
+const dueDate = document.getElementById('dueDate');
+const qrImage = document.getElementById('qrImage');
+const historyDiv = document.getElementById('history');
+
+function generateQR() {
+    const value = qrText.value.trim();
+    const mode = document.querySelector('input[name="qrMode"]:checked').value;
+    
+    if (!value) return alert("Please enter a URL");
+
+    let finalData;
+    let expiryVal = "Public";
+
+    if (mode === 'public') {
+        finalData = value; // Direct link
+    } else {
+        const dateValue = dueDate.value;
+        if (!dateValue) return alert("Please set an expiration date for Private mode");
+        
+        const expiryTs = new Date(dateValue).getTime();
+        expiryVal = dateValue;
+        
+        const currentUrl = window.location.href.split('?')[0]; 
+        finalData = `${currentUrl}?target=${encodeURIComponent(value)}&expires=${expiryTs}`;
+    }
+    
+    const apiURL = `https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=${encodeURIComponent(finalData)}`;
+    qrImage.src = apiURL;
+
+    saveToHistory(value, apiURL, expiryVal);
+}
+
+function saveToHistory(text, url, expiry) {
+    let history = JSON.parse(localStorage.getItem("qrHistory")) || [];
+    history = history.filter(item => item.text !== text);
+    history.unshift({ id: Date.now(), name: "Untitled QR", text, url, expiry });
+    history = history.slice(0, 6);
+    localStorage.setItem("qrHistory", JSON.stringify(history));
+    renderHistory(history);
+}
+
+function renderHistory(history) {
+    historyDiv.innerHTML = "";
+    const now = Date.now();
+
+    history.forEach(item => {
+        const box = document.createElement("div");
+        box.className = "history-item";
+        
+        let statusTag = "";
+        if (item.expiry === "Public") {
+            statusTag = `<div class="status public">● Public</div>`;
+        } else {
+            const isExpired = now > new Date(item.expiry).getTime();
+            statusTag = `<div class="status ${isExpired ? 'expired' : 'active'}">● ${isExpired ? 'Expired' : 'Active'}</div>`;
+        }
+
+        box.innerHTML = `
+            ${statusTag}
+            <img src="${item.url}" onclick="restoreQR('${item.text}', '${item.expiry}', '${item.url}')">
+            <small>${item.name}</small>
+            <button onclick="renameQR(${item.id})">Rename</button>
+            <button onclick="deleteQR(${item.id})">Delete</button>
+        `;
+        historyDiv.appendChild(box);
+    });
+}
+
+function restoreQR(text, expiry, url) {
+    qrText.value = text;
+    if (expiry !== "Public") {
+        document.querySelector('input[value="private"]').checked = true;
+        dueDate.value = expiry;
+    } else {
+        document.querySelector('input[value="public"]').checked = true;
+    }
+    updateUI();
+    qrImage.src = url;
+}
+
+// ... (Existing renameQR, deleteQR, downloadQR, toggleHistory functions remain the same) ...
+
+function renameQR(id) {
+    let history = JSON.parse(localStorage.getItem("qrHistory"));
+    const item = history.find(q => q.id === id);
+    const newName = prompt("Enter name:", item.name);
+    if (newName) {
+        item.name = newName;
+        localStorage.setItem("qrHistory", JSON.stringify(history));
+        renderHistory(history);
+    }
+}
+
+function deleteQR(id) {
+    let history = JSON.parse(localStorage.getItem("qrHistory"));
+    history = history.filter(q => q.id !== id);
+    localStorage.setItem("qrHistory", JSON.stringify(history));
+    renderHistory(history);
+}
+
+function downloadQR() {
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.src = qrImage.src;
+    img.onload = () => {
+        const canvas = document.createElement("canvas");
+        canvas.width = img.width; canvas.height = img.height;
+        canvas.getContext("2d").drawImage(img, 0, 0);
+        const link = document.createElement("a");
+        link.download = "smart-qr.png";
+        link.href = canvas.toDataURL("image/png");
+        link.click();
+    };
+}
+
+function toggleHistory() {
+    const section = document.getElementById("historySection");
+    const isHidden = section.style.display === "none";
+    section.style.display = isHidden ? "block" : "none";
+}
+
+window.onload = () => {
+    const history = JSON.parse(localStorage.getItem("qrHistory")) || [];
+    renderHistory(history);
+};
+</script>
+</body>
+</html>
